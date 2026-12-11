@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import engine as rules
+from app import live
 from app.models import AuctionEvent, AuctionStatus, Bid, EventType, Rfq, Supplier, TriggerType
 from app.schemas import BidCreate, RfqCreate, SupplierCreate
 
@@ -100,6 +101,7 @@ def create_rfq(db: Session, data: RfqCreate, now: datetime) -> Rfq:
         )
     )
     db.commit()
+    live.publish([rfq.id], "created")
     return rfq
 
 
@@ -343,6 +345,7 @@ def place_bid(db: Session, rfq_id: int, data: BidCreate, now: datetime) -> dict:
         rfq.extension_count += 1
     rfq.status = status_of(rfq, now)
     db.commit()
+    live.publish([rfq.id], "bid")
 
     return {
         "bid": _bid_out(bid, names),
@@ -389,15 +392,18 @@ def sync_statuses(db: Session, now: datetime, rfq_id: int | None = None) -> int:
         stmt = stmt.where(Rfq.id == rfq_id)
 
     closed = 0
+    changed: list[int] = []
     for rfq in db.scalars(stmt):
         status = status_of(rfq, now)
         if status == rfq.status:
             continue
         rfq.status = status
+        changed.append(rfq.id)
         if status in (AuctionStatus.CLOSED, AuctionStatus.FORCE_CLOSED):
             db.add(_close_event(db, rfq, status))
             closed += 1
     db.commit()
+    live.publish(changed, "status")
     return closed
 
 

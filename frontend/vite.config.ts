@@ -8,7 +8,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:8000',
+      // ws: true also forwards the live-update WebSockets under /api/ws.
+      '/api': { target: process.env.API_PROXY_TARGET ?? 'http://localhost:8000', ws: true },
     },
   },
 })

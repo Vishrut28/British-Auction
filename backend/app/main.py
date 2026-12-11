@@ -1,16 +1,20 @@
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app import services
+from app import live, services
 from app.clock import get_now
 from app.config import settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.engine import BidRejected
 from app.schemas import (
     BidCreate,
@@ -26,7 +30,25 @@ from app.schemas import (
 Db = Annotated[Session, Depends(get_db)]
 Now = Annotated[datetime, Depends(get_now)]
 
+# A WebSocket idle this long gets a ping, so proxies keep the connection open.
+WS_PING_SECONDS = 25.0
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    stop = asyncio.Event()
+    relay = None
+    if settings.live_updates == "redis":
+        relay = asyncio.create_task(live.relay_from_redis(stop))
+    yield
+    stop.set()
+    if relay is not None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await relay
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="British Auction RFQ",
     description=(
         "RFQs with British auction bidding: bids near the close extend the auction, "
@@ -117,3 +139,59 @@ def list_events(rfq_id: int, db: Db, now: Now):
 @app.post("/api/rfqs/{rfq_id}/bids", response_model=BidResult, status_code=status.HTTP_201_CREATED)
 def place_bid(rfq_id: int, data: BidCreate, db: Db, now: Now):
     return services.place_bid(db, rfq_id, data, now)
+
+
+# --- Live updates ---------------------------------------------------------------------
+# The server pushes {"type": "rfq_changed", "rfq_id", "reason"} and the page
+# refetches over REST. See app/live.py.
+
+
+@app.websocket("/api/ws/rfqs")
+async def rfq_list_updates(ws: WebSocket) -> None:
+    """Every RFQ change, for the list page."""
+    await _stream(ws, live.ALL)
+
+
+@app.websocket("/api/ws/rfqs/{rfq_id}")
+async def rfq_updates(ws: WebSocket, rfq_id: int) -> None:
+    """Changes to one RFQ, for its details page."""
+    with SessionLocal() as db:
+        try:
+            services.get_rfq(db, rfq_id)
+        except services.NotFound:
+            await ws.close(code=4404, reason="RFQ not found")
+            return
+    await _stream(ws, rfq_id)
+
+
+async def _stream(ws: WebSocket, key: object) -> None:
+    await ws.accept()
+    queue = live.hub.subscribe(key)
+    # Clients send nothing; reading only notices that they went away.
+    closed = asyncio.create_task(_until_disconnect(ws))
+    try:
+        await ws.send_json({"type": "ready"})
+        while True:
+            message = asyncio.create_task(queue.get())
+            done, _ = await asyncio.wait(
+                {message, closed}, timeout=WS_PING_SECONDS, return_when=asyncio.FIRST_COMPLETED
+            )
+            if closed in done:
+                message.cancel()
+                return
+            if message in done:
+                await ws.send_json(message.result())
+            else:
+                message.cancel()
+                await ws.send_json({"type": "ping"})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        closed.cancel()
+        live.hub.unsubscribe(key, queue)
+
+
+async def _until_disconnect(ws: WebSocket) -> None:
+    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+        while True:
+            await ws.receive_text()

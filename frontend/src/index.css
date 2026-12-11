@@ -710,3 +710,31 @@ select:focus {
   background: var(--primary);
   color: #fff;
 }
+
+/* --- Live connection indicator ----------------------------------------------------- */
+
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.live-indicator.is-live {
+  color: var(--ok);
+}
+
+.live-indicator.is-live .live-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-bg);
+}
