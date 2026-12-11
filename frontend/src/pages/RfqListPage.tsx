@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type RfqSummary } from '../api'
 import { StatusBadge } from '../components/StatusBadge'
@@ -12,6 +12,8 @@ import {
   usePolling,
   useServerNow,
 } from '../format'
+import { LiveIndicator } from '../components/LiveIndicator'
+import { pollInterval, useLiveUpdates } from '../live'
 
 type Kind = 'british' | 'all' | 'standard'
 
@@ -28,7 +30,7 @@ export function RfqListPage() {
   const now = useServerNow()
   const navigate = useNavigate()
 
-  usePolling(async () => {
+  const load = useCallback(async () => {
     try {
       const res = await api.listRfqs()
       syncServerClock(res.server_time)
@@ -37,7 +39,10 @@ export function RfqListPage() {
     } catch (e) {
       setError((e as Error).message)
     }
-  }, 5000)
+  }, [])
+
+  const live = useLiveUpdates('/api/ws/rfqs', load)
+  usePolling(load, pollInterval(live, 5000))
 
   const items = all && all.filter((r) => kind === 'all' || (kind === 'british') === r.is_british_auction)
 
@@ -46,7 +51,9 @@ export function RfqListPage() {
       <div className="page-head">
         <div>
           <h1>British Auctions</h1>
-          <p className="muted">RFQs with British auction bidding. Updates live.</p>
+          <p className="muted">
+            RFQs with British auction bidding. <LiveIndicator state={live} />
+          </p>
         </div>
         <div className="segmented" role="group" aria-label="Show">
           {KINDS.map((k) => (

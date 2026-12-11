@@ -6,7 +6,9 @@ An RFQ (Request for Quotation) system where suppliers bid in a **British
 auction**: bids made close to the end extend the auction, so nobody can win with
 a last-second bid. A **forced close** time caps every extension.
 
-**Stack:** FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL · Celery + Redis · React 19 + TypeScript (Vite) · Docker Compose · GitHub Actions
+**Stack:** FastAPI · SQLAlchemy 2 · Alembic · PostgreSQL · Celery + Redis · WebSockets (Redis pub/sub) · React 19 + TypeScript (Vite) · Docker Compose · GitHub Actions
+
+Pages update live: bids, extensions and closes are pushed over WebSockets the moment they commit, fanned out across API instances through Redis pub/sub, with polling as a fallback. See [docs/hld.md](docs/hld.md#design-decisions).
 
 ## Deliverables
 

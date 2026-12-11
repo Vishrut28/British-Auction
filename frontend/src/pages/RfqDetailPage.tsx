@@ -17,6 +17,8 @@ import {
   usePolling,
   useServerNow,
 } from '../format'
+import { LiveIndicator } from '../components/LiveIndicator'
+import { pollInterval, useLiveUpdates } from '../live'
 
 export function RfqDetailPage() {
   const id = Number(useParams().id)
@@ -37,7 +39,8 @@ export function RfqDetailPage() {
     }
   }, [id])
 
-  usePolling(load, 2000)
+  const live = useLiveUpdates(notFound ? null : `/api/ws/rfqs/${id}`, load)
+  usePolling(load, pollInterval(live, 2000))
 
   // Reload the moment the countdown reaches zero, so the close shows at once.
   const status = rfq ? liveStatus(rfq, now) : null
@@ -74,6 +77,7 @@ export function RfqDetailPage() {
           <div className="title-row">
             <h1>{rfq.reference_id}</h1>
             <StatusBadge status={status} />
+            <LiveIndicator state={live} />
           </div>
           <p className="muted">
             {rfq.name} · Pickup {fmtDate(rfq.pickup_date)}

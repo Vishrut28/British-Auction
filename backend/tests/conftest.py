@@ -14,6 +14,8 @@ TEST_URL = make_url(
 )
 # Must be set before app.db creates its engine.
 os.environ["DATABASE_URL"] = TEST_URL.render_as_string(hide_password=False)
+# Live updates stay in-process unless a test opts into Redis (tests/test_live.py).
+os.environ["LIVE_UPDATES"] = "memory"
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
